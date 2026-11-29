@@ -1,20 +1,12 @@
-import 'package:flutter/material.dart';
+// Stub for builds without notifications (Windows / lite).
+// NotifyPage lives in v16.dart; only the functions/state it needs are here.
+
+dynamic notifyOn = false;
 
 Future<void> notifyInit() async {}
 
 Future<void> notifyRefresh() async {}
 
-class NotifyPage extends StatelessWidget {
-  const NotifyPage({super.key});
+dynamic notifyAllow([dynamic a, dynamic b]) => Future<bool>.value(false);
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('اعلان‌ها')),
-        body: const Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('اعلان‌ها در این نسخه موجود نیست.', textAlign: TextAlign.center),
-          ),
-        ),
-      );
-}
+Future<void> notifyTest() async {}
