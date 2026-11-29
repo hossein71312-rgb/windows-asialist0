@@ -6,6 +6,24 @@ import 'dart:typed_data';
 
 final _photoName = RegExp(r'^[A-Za-z0-9_.\-]+$');
 
+String _normDigits(String t) {
+  final b = StringBuffer();
+  for (final r in t.runes) {
+    if (r >= 0x06F0 && r <= 0x06F9) {
+      b.writeCharCode(0x30 + r - 0x06F0);
+    } else if (r >= 0x0660 && r <= 0x0669) {
+      b.writeCharCode(0x30 + r - 0x0660);
+    } else if (r == 0x066B || r == 0x066C) {
+      b.write('.');
+    } else if (r == 0xFF1A) {
+      b.write(':');
+    } else {
+      b.writeCharCode(r);
+    }
+  }
+  return b.toString();
+}
+
 class SyncServer {
   final String Function() getCode;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> pkg) onPackage;
@@ -117,7 +135,9 @@ class SyncClient {
     required Future<List<int>?> Function(String name) readPhoto,
     required Future<void> Function(String name, List<int> bytes) writePhoto,
   }) async {
-    var host = hostPort.trim();
+    final cd = _normDigits(code).trim();
+    var host = _normDigits(hostPort).trim().replaceAll(RegExp(r'^https?://'), '').replaceAll('/', '').replaceAll(' ', '');
+    if (host.isEmpty) throw Exception('آدرس رایانه را وارد کنید (مثل 192.168.1.20:8765)');
     var port = 8765;
     final i = host.lastIndexOf(':');
     if (i > 0) {
@@ -128,7 +148,7 @@ class SyncClient {
     try {
       Uri u(String p) => Uri(scheme: 'http', host: host, port: port, path: p);
       final rq = await c.postUrl(u('/sync'));
-      rq.headers.set('x-code', code);
+      rq.headers.set('x-code', cd);
       rq.headers.contentType = ContentType.json;
       rq.add(utf8.encode(jsonEncode({'pkg': pkg, 'photos': myPhotos})));
       final rs = await rq.close().timeout(const Duration(seconds: 90));
@@ -146,7 +166,7 @@ class SyncClient {
         if (!have.contains(n) || !_photoName.hasMatch(n)) continue;
         try {
           final gr = await c.getUrl(u('/photo/$n'));
-          gr.headers.set('x-code', code);
+          gr.headers.set('x-code', cd);
           final g = await gr.close();
           if (g.statusCode == 200) {
             final b = BytesBuilder();
@@ -165,15 +185,22 @@ class SyncClient {
         if (b == null || !_photoName.hasMatch(n)) continue;
         try {
           final p = await c.putUrl(u('/photo/$n'));
-          p.headers.set('x-code', code);
+          p.headers.set('x-code', cd);
           p.add(b);
           await (await p.close()).drain<void>();
           pout++;
         } catch (_) {}
       }
       return NetResult(summary, pin, pout);
-    } on SocketException {
-      throw Exception('اتصال برقرار نشد. آدرس را بررسی کنید، هر دو دستگاه روی یک وای‌فای باشند و برنامه‌ی ویندوز باز باشد.');
+    } on SocketException catch (e) {
+      final en = e.osError?.errorCode;
+      final d = '${e.osError?.message ?? e.message} (${en ?? '-'})';
+      if (en == 1 || en == 13) {
+        throw Exception('این نسخه‌ی گوشی مجوز اینترنت ندارد. نسخه‌ی شخصی را (Build APK با تیک همگام‌سازی وای‌فای) نصب کنید.\n$d');
+      }
+      throw Exception('اتصال به $host:$port برقرار نشد. آدرس را بررسی کنید، هر دو دستگاه روی یک وای‌فای باشند، برنامه‌ی ویندوز باز باشد و فایروال پورت 8765 را مسدود نکرده باشد.\n$d');
+    } on HttpException catch (e) {
+      throw Exception('ارتباط قطع شد: ${e.message}');
     } on TimeoutException {
       throw Exception('زمان اتصال تمام شد');
     } finally {

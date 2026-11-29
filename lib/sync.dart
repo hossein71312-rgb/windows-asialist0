@@ -343,9 +343,20 @@ class _SyncPageState extends State<SyncPage> {
       final o = <String>[];
       for (final i in l) {
         for (final a in i.addresses) {
-          if (!a.isLoopback) o.add(a.address);
+          if (!a.isLoopback && !a.address.startsWith('169.254.')) o.add(a.address);
         }
       }
+      int rank(String a) {
+        if (a.startsWith('192.168.')) return 0;
+        if (a.startsWith('10.')) return 1;
+        final q = a.split('.');
+        if (a.startsWith('172.') && q.length > 1) {
+          final n = int.tryParse(q[1]) ?? 0;
+          if (n >= 16 && n <= 31) return 2;
+        }
+        return 3;
+      }
+      o.sort((x, y) => rank(x).compareTo(rank(y)));
       if (mounted) setState(() => ips = o);
     } catch (_) {}
   }

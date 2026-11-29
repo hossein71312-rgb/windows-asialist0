@@ -496,7 +496,7 @@ class App extends StatelessWidget {
               final sc = st.textSize == 0 ? 0.9 : (st.textSize == 2 ? 1.15 : 1.0);
               return MediaQuery(
                 data: MediaQuery.of(c).copyWith(textScaler: TextScaler.linear(sc)),
-                child: Directionality(textDirection: TextDirection.rtl, child: LockGate(child: Platform.isWindows ? Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000), child: w!)) : w!)),
+                child: Directionality(textDirection: TextDirection.rtl, child: LockGate(child: w!)),
               );
             },
             home: const Home(),
