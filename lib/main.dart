@@ -22,6 +22,9 @@ export 'logic.dart';
 import 'notify.dart';
 import 'sync.dart';
 import 'trash.dart';
+import 'v19.dart';
+import 'voice.dart';
+import 'voice_ui.dart';
 import 'v16.dart';
 
 class Pal {
@@ -98,7 +101,7 @@ Future<void> setTheme() async {
   themeTick.value++;
   WidgetsBinding.instance.addPostFrameCallback((_) => rebuildAll());
 }
-const appVer = '1.8.4';
+const appVer = '1.9.1';
 String shamsi(DateTime d) {
   final j = Jalali.fromDateTime(d);
   return fa('${j.year}/${j.month.toString().padLeft(2, '0')}/${j.day.toString().padLeft(2, '0')}');
@@ -529,13 +532,21 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Future<void> voiceSearch() async {
+    final t = await listenOnce(context);
+    if (t == null || !mounted) return;
+    final n = parseVoice(t).name;
+    searchC.text = n;
+    setState(() => q = n);
+  }
+
   Widget backupBanner() {
     final lb = st.lastBackup == null ? null : DateTime.tryParse(st.lastBackup!);
     final old = lb == null || DateTime.now().difference(lb).inDays >= 3;
     if (!old || (items.isEmpty && invoices.isEmpty)) return const SizedBox.shrink();
     return Card(
       color: cWarn,
-      child: ListTile(dense: true, leading: const Icon(Icons.warning_amber, color: Colors.orange), title: Text(lb == null ? 'هنوز پشتیبان نگرفته‌اید' : 'آخرین پشتیبان ${shamsi(lb)} بود'), trailing: const Text('گرفتن'), onTap: () => go(const SettingsPage())),
+      child: ListTile(dense: true, leading: const Icon(Icons.warning_amber, color: Colors.orange), title: Text(lb == null ? 'هنوز پشتیبان نگرفته‌اید' : 'آخرین پشتیبان ${shamsi(lb)} بود'), trailing: const Text('گرفتن و ارسال'), onTap: () async { await backupNow(context); if (mounted) setState(() {}); }),
     );
   }
 
@@ -790,7 +801,7 @@ class _HomeState extends State<Home> {
               }
               searchF.requestFocus();
             },
-            decoration: InputDecoration(hintText: Platform.isWindows ? 'جست‌وجوی نام یا کد (Ctrl+F) • بارکدخوان: اسکن کنید' : 'جست‌وجوی نام یا کد کالا', prefixIcon: const Icon(Icons.search), filled: true, fillColor: cFill, isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
+            decoration: InputDecoration(hintText: Platform.isWindows ? 'جست‌وجوی نام یا کد (Ctrl+F) • بارکدخوان: اسکن کنید' : 'جست‌وجوی نام یا کد کالا', prefixIcon: const Icon(Icons.search), suffixIcon: Platform.isWindows ? null : IconButton(tooltip: 'جست‌وجو با صدا', icon: const Icon(Icons.mic), onPressed: voiceSearch), filled: true, fillColor: cFill, isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(12))),
             onChanged: (v) => setState(() => q = v),
           ),
         ),
@@ -1275,6 +1286,15 @@ class _SaleState extends State<SalePage> {
     if (p != null) add(p);
   }
 
+  void addQty(Product p, int n) {
+    int total() => lines.fold<int>(0, (a, l) => a + (l['q'] as int));
+    for (var k = 0; k < n; k++) {
+      final before = total();
+      add(p);
+      if (total() == before) break;
+    }
+  }
+
   void editPrice(int i) {
     final c = TextEditingController(text: fa('${lines[i]['p']}'));
     showDialog(
@@ -1409,6 +1429,10 @@ class _SaleState extends State<SalePage> {
             Expanded(child: FilledButton.icon(onPressed: scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('اسکن بارکد'))),
             const SizedBox(width: 8),
             Expanded(child: FilledButton.tonalIcon(onPressed: pickItem, icon: const Icon(Icons.search), label: const Text('انتخاب از لیست'))),
+            if (!Platform.isWindows) ...[
+              const SizedBox(width: 8),
+              IconButton.filledTonal(tooltip: 'افزودن با صدا', onPressed: () => voiceSale(context, addQty), icon: const Icon(Icons.mic)),
+            ],
           ]),
         ),
         Expanded(
@@ -2234,6 +2258,7 @@ class _ReportState extends State<ReportPage> {
         Card(child: ListTile(leading: Icon(Icons.payments_outlined, color: purple), title: const Text('ثبت و مرور هزینه‌ها'), trailing: const Icon(Icons.chevron_left), onTap: () async { await Navigator.push(context, MaterialPageRoute(builder: (_) => const ExpensesPage())); setState(() {}); })),
         Card(child: ListTile(leading: Icon(Icons.point_of_sale, color: purple), title: const Text('بستن صندوق روزانه'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CashClosePage())))),
         Card(child: ListTile(leading: Icon(Icons.list_alt, color: purple), title: const Text('لیست خرید (کم\u200cموجودها)'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShoppingListPage())))),
+        Card(child: ListTile(leading: Icon(Icons.query_stats, color: purple), title: const Text('پیش‌بینی موجودی (چه چیزی تمام می‌شود؟)'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ForecastPage())))),
         Card(child: ListTile(leading: Icon(Icons.bar_chart, color: purple), title: const Text('فروش ماهانه (نمودار)'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MonthlyPage())))),
         Card(child: ListTile(leading: Icon(Icons.trending_up, color: purple), title: const Text('سود هر کالا'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfitPage())))),
         Card(child: ListTile(leading: Icon(Icons.inventory, color: purple), title: const Text('کالاهای راکد'), trailing: const Icon(Icons.chevron_left), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DeadStockPage())))),
@@ -3619,6 +3644,7 @@ class _ExcelState extends State<ExcelPage> {
     final list = items.where((p) => p.qty > 0 && p.sell > 0 && p.name.trim().isNotEmpty).toList();
     final ar = Archive();
     final out = <Map<String, dynamic>>[];
+    final sent = await botSentIds();
     for (final p in list) {
       String? ph;
       final f = p.photoFile;
@@ -3627,7 +3653,7 @@ class _ExcelState extends State<ExcelPage> {
         ph = p.photo;
         ar.addFile(ArchiveFile('photos/$ph', b.length, b));
       }
-      out.add({'id': p.id, 'name': p.name, 'cat': p.cat, 'sell': p.sell, 'photo': ph});
+      out.add({'id': p.id, 'name': p.name, 'cat': p.cat, 'sell': p.sell, 'photo': ph, 'new': sent != null && !sent.contains(p.id)});
     }
     final js = utf8.encode(jsonEncode(out));
     ar.addFile(ArchiveFile('catalog.json', js.length, js));
@@ -3638,6 +3664,7 @@ class _ExcelState extends State<ExcelPage> {
     await File(path).writeAsBytes(data);
     if (mounted) snack(context, '${out.length} کالا، حجم ${(data.length / 1048576).toStringAsFixed(1)} مگابایت');
     await xShareFiles([XFile(path)], text: 'کاتالوگ ربات');
+    await botMarkSent(list.map((p) => p.id));
   }
 
   static const head = ['نام', 'کد', 'بارکد', 'دسته', 'قیمت خرید', 'درصد سود', 'قیمت فروش', 'موجودی'];
