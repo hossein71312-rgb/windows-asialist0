@@ -122,15 +122,17 @@ class _PurchaseState extends State<PurchasePage> {
       }
       if (changed) p.record();
     }
-    await saveDb();
     final s = sup;
     if (s != null) {
       final note = noteC.text.trim();
       final now = DateTime.now().toIso8601String();
       s.led.add({'d': now, 'a': t, 'n': note.isEmpty ? 'فاکتور خرید' : 'فاکتور خرید $note'});
       if (paid > 0) s.led.add({'d': now, 'a': -paid, 'n': 'پرداخت هنگام خرید'});
-      await saveSup();
     }
+    await tx(() async {
+      await saveDb();
+      await saveSup();
+    });
     if (!mounted) return;
     snack(context, 'فاکتور خرید ثبت شد؛ موجودی و قیمت‌ها به‌روز شد');
     Navigator.pop(context, true);
@@ -316,7 +318,7 @@ class _CatalogState extends State<CatalogPage> {
           Expanded(
             child: (f != null && f.existsSync())
                 ? Image.file(f, fit: BoxFit.cover, cacheWidth: 400)
-                : Container(color: const Color(0xFFF3E8F8), child: Icon(Icons.inventory_2_outlined, size: 40, color: brand)),
+                : Container(color: cBrandSoft, child: Icon(Icons.inventory_2_outlined, size: 40, color: brand)),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(6, 5, 6, 0),

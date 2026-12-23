@@ -3,28 +3,28 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:cryptography/cryptography.dart';
+import 'secure.dart';
 
 final _photoName = RegExp(r'^[A-Za-z0-9_.\-]+$');
 
-String _normDigits(String t) {
-  final b = StringBuffer();
-  for (final r in t.runes) {
-    if (r >= 0x06F0 && r <= 0x06F9) {
-      b.writeCharCode(0x30 + r - 0x06F0);
-    } else if (r >= 0x0660 && r <= 0x0669) {
-      b.writeCharCode(0x30 + r - 0x0660);
-    } else if (r == 0x066B || r == 0x066C) {
-      b.write('.');
-    } else if (r == 0xFF1A) {
-      b.write(':');
-    } else {
-      b.writeCharCode(r);
-    }
+final _netSalt = utf8.encode('asia-sync-v2');
+Future<SecretKey> _netKey(String code) => deriveKey(code.replaceAll(' ', ''), _netSalt);
+
+Future<List<int>> _readAll(Stream<List<int>> s, [int max = 60 << 20]) async {
+  final b = BytesBuilder();
+  await for (final c in s) {
+    b.add(c);
+    if (b.length > max) throw Exception('داده بیش از حد بزرگ است');
   }
-  return b.toString();
+  return b.takeBytes();
 }
 
 class SyncServer {
+  final _fails = <String, int>{};
+  final _blockedUntil = <String, DateTime>{};
+  String _keyCode = '';
+  Future<SecretKey>? _key;
   final String Function() getCode;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> pkg) onPackage;
   final List<String> Function() havePhotos;
@@ -68,50 +68,69 @@ class SyncServer {
       await res.close();
       return;
     }
-    if (req.headers.value('x-code') != getCode()) {
+    final ip = req.connectionInfo?.remoteAddress.address ?? '';
+    final until = _blockedUntil[ip];
+    if (until != null && DateTime.now().isBefore(until)) {
+      res.statusCode = 429;
+      await res.close();
+      return;
+    }
+    final code = getCode();
+    if (_keyCode != code || _key == null) {
+      _keyCode = code;
+      _key = _netKey(code);
+    }
+    final key = await _key!;
+    final route = '${req.method} $path';
+    List<int> plain;
+    try {
+      // فقط کسی که کد را دارد می‌تواند این را بسازد (خود کد روی شبکه فرستاده نمی‌شود)
+      final auth = base64Decode(req.headers.value('x-auth') ?? '');
+      if (utf8.decode(await unseal(key, auth, 'auth')) != route) throw Exception('route');
+      plain = req.method == 'GET' ? <int>[] : await unseal(key, await _readAll(req), route);
+    } catch (_) {
+      final n = _fails[ip] = (_fails[ip] ?? 0) + 1;
+      if (n >= 5) {
+        _fails.remove(ip);
+        _blockedUntil[ip] = DateTime.now().add(const Duration(minutes: 10));
+      }
       res.statusCode = 403;
       await res.close();
       return;
     }
+    _fails.remove(ip);
+    Future<void> reply(List<int> data) async {
+      res.add(await seal(key, data, 'reply $route'));
+    }
+
     if (req.method == 'POST' && path == '/sync') {
-      final body = jsonDecode(await utf8.decodeStream(req)) as Map;
+      final body = jsonDecode(utf8.decode(plain)) as Map;
       final pkg = Map<String, dynamic>.from(body['pkg'] as Map);
       final theirs = (body['photos'] as List? ?? []).map((e) => '$e').toSet();
       final mine = await onPackage(pkg);
       final miss = missingPhotos();
       final need = theirs.where((n) => miss.contains(n) && _photoName.hasMatch(n)).toList();
-      res.headers.contentType = ContentType.json;
-      res.add(utf8.encode(jsonEncode({'pkg': mine, 'photos': havePhotos(), 'need': need})));
+      await reply(utf8.encode(jsonEncode({'pkg': mine, 'photos': havePhotos(), 'need': need})));
       await res.close();
-      log?.call('همگام‌سازی انجام شد (${req.connectionInfo?.remoteAddress.address ?? ''})');
+      log?.call('همگام‌سازی انجام شد ($ip)');
       return;
     }
     if (path.startsWith('/photo/')) {
       final name = path.substring(7);
-      if (!_photoName.hasMatch(name)) {
+      if (!_photoName.hasMatch(name) || name.startsWith('.')) {
         res.statusCode = 400;
-        await res.close();
-        return;
-      }
-      if (req.method == 'GET') {
+      } else if (req.method == 'GET') {
         final b = await readPhoto(name);
         if (b == null) {
           res.statusCode = 404;
         } else {
-          res.add(b);
+          await reply(b);
         }
-        await res.close();
-        return;
+      } else if (req.method == 'PUT') {
+        await writePhoto(name, plain);
       }
-      if (req.method == 'PUT') {
-        final b = BytesBuilder();
-        await for (final c in req) {
-          b.add(c);
-        }
-        await writePhoto(name, b.takeBytes());
-        await res.close();
-        return;
-      }
+      await res.close();
+      return;
     }
     res.statusCode = 404;
     await res.close();
@@ -135,9 +154,7 @@ class SyncClient {
     required Future<List<int>?> Function(String name) readPhoto,
     required Future<void> Function(String name, List<int> bytes) writePhoto,
   }) async {
-    final cd = _normDigits(code).trim();
-    var host = _normDigits(hostPort).trim().replaceAll(RegExp(r'^https?://'), '').replaceAll('/', '').replaceAll(' ', '');
-    if (host.isEmpty) throw Exception('آدرس رایانه را وارد کنید (مثل 192.168.1.20:8765)');
+    var host = hostPort.trim();
     var port = 8765;
     final i = host.lastIndexOf(':');
     if (i > 0) {
@@ -146,61 +163,47 @@ class SyncClient {
     }
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 6);
     try {
-      Uri u(String p) => Uri(scheme: 'http', host: host, port: port, path: p);
-      final rq = await c.postUrl(u('/sync'));
-      rq.headers.set('x-code', cd);
-      rq.headers.contentType = ContentType.json;
-      rq.add(utf8.encode(jsonEncode({'pkg': pkg, 'photos': myPhotos})));
-      final rs = await rq.close().timeout(const Duration(seconds: 90));
-      if (rs.statusCode == 403) {
-        await rs.drain<void>();
-        throw Exception('کد اشتباه است');
+      final key = await _netKey(code);
+      Future<({int status, List<int> data})> send(String method, String path, [List<int>? body]) async {
+        final route = '$method $path';
+        final rq = await c.openUrl(method, Uri(scheme: 'http', host: host, port: port, path: path));
+        rq.headers.set('x-auth', base64Encode(await seal(key, utf8.encode(route), 'auth')));
+        if (body != null) rq.add(await seal(key, body, route));
+        final rs = await rq.close().timeout(const Duration(seconds: 90));
+        final raw = await _readAll(rs);
+        final ok = rs.statusCode == 200 && raw.isNotEmpty;
+        return (status: rs.statusCode, data: ok ? await unseal(key, raw, 'reply $route') : <int>[]);
       }
-      final text = await utf8.decodeStream(rs);
-      if (rs.statusCode != 200) throw Exception('پاسخ نامعتبر از دستگاه مقابل (${rs.statusCode})');
-      final m = jsonDecode(text) as Map;
+
+      final r = await send('POST', '/sync', utf8.encode(jsonEncode({'pkg': pkg, 'photos': myPhotos})));
+      if (r.status == 403) throw Exception('کد اشتباه است');
+      if (r.status == 429) throw Exception('به خاطر تلاش زیاد، ۱۰ دقیقه بعد امتحان کنید');
+      if (r.status != 200) throw Exception('پاسخ نامعتبر از دستگاه مقابل (${r.status})');
+      final m = jsonDecode(utf8.decode(r.data)) as Map;
       final summary = await apply(Map<String, dynamic>.from(m['pkg'] as Map));
       final have = (m['photos'] as List? ?? []).map((e) => '$e').toSet();
       var pin = 0, pout = 0;
       for (final n in missingPhotos()) {
         if (!have.contains(n) || !_photoName.hasMatch(n)) continue;
         try {
-          final gr = await c.getUrl(u('/photo/$n'));
-          gr.headers.set('x-code', cd);
-          final g = await gr.close();
-          if (g.statusCode == 200) {
-            final b = BytesBuilder();
-            await for (final ch in g) {
-              b.add(ch);
-            }
-            await writePhoto(n, b.takeBytes());
+          final g = await send('GET', '/photo/$n');
+          if (g.status == 200) {
+            await writePhoto(n, g.data);
             pin++;
-          } else {
-            await g.drain<void>();
           }
         } catch (_) {}
       }
       for (final n in (m['need'] as List? ?? []).map((e) => '$e')) {
+        if (!_photoName.hasMatch(n)) continue;
         final b = await readPhoto(n);
-        if (b == null || !_photoName.hasMatch(n)) continue;
+        if (b == null) continue;
         try {
-          final p = await c.putUrl(u('/photo/$n'));
-          p.headers.set('x-code', cd);
-          p.add(b);
-          await (await p.close()).drain<void>();
-          pout++;
+          if ((await send('PUT', '/photo/$n', b)).status == 200) pout++;
         } catch (_) {}
       }
       return NetResult(summary, pin, pout);
-    } on SocketException catch (e) {
-      final en = e.osError?.errorCode;
-      final d = '${e.osError?.message ?? e.message} (${en ?? '-'})';
-      if (en == 1 || en == 13) {
-        throw Exception('این نسخه‌ی گوشی مجوز اینترنت ندارد. نسخه‌ی شخصی را (Build APK با تیک همگام‌سازی وای‌فای) نصب کنید.\n$d');
-      }
-      throw Exception('اتصال به $host:$port برقرار نشد. آدرس را بررسی کنید، هر دو دستگاه روی یک وای‌فای باشند، برنامه‌ی ویندوز باز باشد و فایروال پورت 8765 را مسدود نکرده باشد.\n$d');
-    } on HttpException catch (e) {
-      throw Exception('ارتباط قطع شد: ${e.message}');
+    } on SocketException {
+      throw Exception('اتصال برقرار نشد. آدرس را بررسی کنید، هر دو دستگاه روی یک وای‌فای باشند و برنامه‌ی ویندوز باز باشد.');
     } on TimeoutException {
       throw Exception('زمان اتصال تمام شد');
     } finally {
