@@ -339,7 +339,26 @@ class _HomeState extends State<Home> {
     super.dispose();
   }
 
-  /// نمایش کارتی محصولات (فقط ویندوز). تعداد ستون‌ها با عرض پنجره تغییر می‌کند.
+  bool get cardView => st.cardView ?? Platform.isWindows;
+
+  /// عکس کالا در صفحه‌ی کامل؛ با دو انگشت یا چرخ ماوس بزرگ می‌شود.
+  void showPhoto(Product p) {
+    final f = p.photoFile;
+    if (f == null || !f.existsSync()) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(p.name, overflow: TextOverflow.ellipsis)),
+          body: InteractiveViewer(minScale: 1, maxScale: 6, child: SizedBox.expand(child: Image.file(f, fit: BoxFit.contain))),
+        ),
+      ),
+    );
+  }
+
+  /// نمایش کارتی محصولات. تعداد ستون‌ها با عرض پنجره تغییر می‌کند.
   Widget productGrid(List<Product> list, Widget head) {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return CustomScrollView(slivers: [
@@ -372,7 +391,7 @@ class _HomeState extends State<Home> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(
             child: (f != null && f.existsSync())
-                ? Image.file(f, fit: BoxFit.contain, cacheWidth: 400)
+                ? GestureDetector(onTap: () => sel.isNotEmpty ? toggle() : showPhoto(p), child: Image.file(f, fit: BoxFit.contain, cacheWidth: 400))
                 : Container(alignment: Alignment.center, color: cBrandSoft, child: Text(nm.isEmpty ? '؟' : nm.substring(0, 1), style: TextStyle(fontSize: 40, fontWeight: FontWeight.w900, color: darkUi ? purple : brand))),
           ),
           Padding(
@@ -511,6 +530,15 @@ class _HomeState extends State<Home> {
         SizedBox(
           height: 44,
           child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 12), children: [
+            ActionChip(
+              avatar: Icon(cardView ? Icons.view_list : Icons.grid_view, size: 18),
+              label: Text(cardView ? 'نمایش لیستی' : 'نمایش کارتی'),
+              onPressed: () async {
+                setState(() => st.cardView = !cardView);
+                await saveSt();
+              },
+            ),
+            const SizedBox(width: 6),
             PopupMenuButton<String>(
               onSelected: (v) => setState(() => sort = v),
               itemBuilder: (_) => [for (final e in sorts.entries) PopupMenuItem(value: e.key, child: Text(e.value))],
@@ -524,7 +552,7 @@ class _HomeState extends State<Home> {
           ]),
         ),
         Expanded(
-          child: Platform.isWindows ? productGrid(list, header()) : ListView.builder(
+          child: cardView ? productGrid(list, header()) : ListView.builder(
             padding: const EdgeInsets.only(bottom: 12),
             itemCount: list.length + 1,
             itemBuilder: (_, i) {
@@ -547,7 +575,7 @@ class _HomeState extends State<Home> {
                         width: 52,
                         height: 52,
                         child: (f != null && f.existsSync())
-                            ? ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(f, fit: BoxFit.cover, cacheWidth: 160))
+                            ? GestureDetector(onTap: () => sel.isNotEmpty ? setState(() => sel.contains(p.id) ? sel.remove(p.id) : sel.add(p.id)) : showPhoto(p), child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.file(f, fit: BoxFit.cover, cacheWidth: 160)))
                             : Container(alignment: Alignment.center, decoration: BoxDecoration(color: cBrandSoft, borderRadius: BorderRadius.circular(12)), child: Text(nm.isEmpty ? '؟' : nm.substring(0, 1), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: darkUi ? purple : brand))),
                       ),
                       const SizedBox(width: 12),
